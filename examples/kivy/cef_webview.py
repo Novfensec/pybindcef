@@ -432,7 +432,7 @@ class CefWebView(Widget):
         with self.canvas.after:
             Color(1, 1, 1, 1)
             PushMatrix()
-            self.translate = Translate(0, h)
+            self.translate = Translate(0, 2 * self.y + h)
             self.scale = Scale(1, -1, 1)
             self.rect = Rectangle(texture=self.tex, pos=self.pos, size=(w, h))
             PopMatrix()
@@ -479,8 +479,9 @@ class CefWebView(Widget):
         Window.bind(on_textinput=self._on_text_input)
 
     def _dispatch_load_start(self, status, url):
-        if self.on_load_start:
-            self.on_load_start(status, url)
+        cb = self.on_load_start or getattr(self, "_cb_load_start", None)
+        if cb:
+            cb(status, url)
 
     def _dispatch_load_end(self, status, url):
         if (
@@ -490,80 +491,102 @@ class CefWebView(Widget):
         ):
             self.browser.execute_js(_YT_ADSKIP_JS)
 
-        if self.on_load_end:
-            self.on_load_end(status, url)
+        cb = self.on_load_end or getattr(self, "_cb_load_end", None)
+        if cb:
+            cb(status, url)
 
     def _dispatch_load_error(self, code, text, url):
-        if self.on_load_error:
-            self.on_load_error(code, text, url)
+        cb = self.on_load_error or getattr(self, "_cb_load_error", None)
+        if cb:
+            cb(code, text, url)
 
     def _dispatch_address_change(self, url):
-        if self.on_address_change:
-            self.on_address_change(url)
+        cb = self.on_address_change or getattr(self, "_cb_address_change", None)
+        if cb:
+            cb(url)
 
     def _dispatch_title_change(self, title):
-        if self.on_title_change:
-            self.on_title_change(title)
+        cb = self.on_title_change or getattr(self, "_cb_title_change", None)
+        if cb:
+            cb(title)
 
     def _dispatch_loading_state_change(self, loading, can_back, can_fwd):
-        if self.on_loading_state_change:
-            self.on_loading_state_change(loading, can_back, can_fwd)
+        cb = self.on_loading_state_change or getattr(
+            self, "_cb_loading_state_change", None
+        )
+        if cb:
+            cb(loading, can_back, can_fwd)
 
     def _dispatch_favicon_url_change(self, url):
-        if self.on_favicon_url_change:
-            self.on_favicon_url_change(url)
+        cb = self.on_favicon_url_change or getattr(
+            self, "_cb_favicon_url_change", None
+        )
+        if cb:
+            cb(url)
 
     def _dispatch_console_message(self, level, message, source, line):
-        if self.on_console_message:
-            return bool(self.on_console_message(level, message, source, line))
+        cb = self.on_console_message or getattr(self, "_cb_console_message", None)
+        if cb:
+            return bool(cb(level, message, source, line))
         return False
 
     def _dispatch_before_popup(self, url, frame, disposition, user_gesture):
-        if self.on_before_popup:
-            self.on_before_popup(url, frame, disposition, user_gesture)
+        cb = self.on_before_popup or getattr(self, "_cb_before_popup", None)
+        if cb:
+            cb(url, frame, disposition, user_gesture)
 
     def _dispatch_before_download(self, name, url, mime):
-        if self.on_before_download:
-            return self.on_before_download(name, url, mime)
+        cb = self.on_before_download or getattr(self, "_cb_before_download", None)
+        if cb:
+            return cb(name, url, mime)
         return ""
 
     def _dispatch_download_updated(self, path, total, received, complete, canceled):
-        if self.on_download_updated:
-            self.on_download_updated(path, total, received, complete, canceled)
+        cb = self.on_download_updated or getattr(
+            self, "_cb_download_updated", None
+        )
+        if cb:
+            cb(path, total, received, complete, canceled)
 
     def _dispatch_context_menu(
         self, x, y, link_url, selection_text, source_url, media_type
     ):
-        if self.on_context_menu:
+        cb = self.on_context_menu or getattr(self, "_cb_context_menu", None)
+        if cb:
             return bool(
-                self.on_context_menu(
-                    x, y, link_url, selection_text, source_url, media_type
-                )
+                cb(x, y, link_url, selection_text, source_url, media_type)
             )
         return False
 
     def _dispatch_js_alert(self, msg):
-        if self.on_js_alert:
-            return bool(self.on_js_alert(msg))
+        cb = self.on_js_alert or getattr(self, "_cb_js_alert", None)
+        if cb:
+            return bool(cb(msg))
         return False
 
     def _dispatch_js_confirm(self, msg):
-        if self.on_js_confirm:
-            return bool(self.on_js_confirm(msg))
+        cb = self.on_js_confirm or getattr(self, "_cb_js_confirm", None)
+        if cb:
+            return bool(cb(msg))
         return False
 
     def _dispatch_js_prompt(self, msg, default_value):
-        if self.on_js_prompt:
-            return bool(self.on_js_prompt(msg, default_value))
+        cb = self.on_js_prompt or getattr(self, "_cb_js_prompt", None)
+        if cb:
+            return bool(cb(msg, default_value))
         return False
 
     def _dispatch_find_result(self, identifier, count, final_update):
-        if self.on_find_result:
-            self.on_find_result(identifier, count, final_update)
+        cb = self.on_find_result or getattr(self, "_cb_find_result", None)
+        if cb:
+            cb(identifier, count, final_update)
 
     def _dispatch_fullscreen_mode_change(self, fullscreen):
-        if self.on_fullscreen_mode_change:
-            self.on_fullscreen_mode_change(fullscreen)
+        cb = self.on_fullscreen_mode_change or getattr(
+            self, "_cb_fullscreen_mode_change", None
+        )
+        if cb:
+            cb(fullscreen)
 
     def _focus_cef(self):
         """Grabs the keyboard and sets CEF focus to True."""
@@ -711,13 +734,14 @@ class CefWebView(Widget):
             self._active_touches.remove(touch.uid)
         if not self.active:
             return False
-        if self.collide_point(*touch.pos):
+        if touch.grab_current is self or self.collide_point(*touch.pos):
             self.browser.set_focus(True)
             button_map = {"left": 0, "middle": 1, "right": 2}
             button = button_map.get(touch.button, 0)
             click_count = touch.ud.get("cef_click_count", 1)
             self._dispatch_mouse(touch.x, touch.y, 1, True, button, click_count)
-            touch.ungrab(self)
+            if touch.grab_current is self:
+                touch.ungrab(self)
             return True
 
     def _dispatch_mouse(self, x, y, event_type, is_up, button_type, click_count=1):
@@ -751,7 +775,7 @@ class CefWebView(Widget):
             self.rect.pos = self.pos
             self.rect.size = self.size
         if hasattr(self, "translate"):
-            self.translate.y = self.size[1]
+            self.translate.y = 2 * self.y + self.size[1]
 
     def _on_gpu_paint(self, handle_id, width, height):
         if handle_id != self.current_handle:
@@ -762,16 +786,26 @@ class CefWebView(Widget):
 
     def _on_cpu_paint(self, buffer_view, width, height, dirty_rects):
         try:
+            if width <= 0 or height <= 0:
+                return
+
             tex_resized = False
             if self.tex.width != width or self.tex.height != height:
                 self.tex = Texture.create(size=(width, height), colorfmt="bgra")
                 self.rect.texture = self.tex
                 tex_resized = True
 
-            if tex_resized or not dirty_rects:
+            is_full = (
+                tex_resized
+                or not dirty_rects
+                or (len(dirty_rects) == 1 and dirty_rects[0] == (0, 0, width, height))
+            )
+
+            if is_full:
                 self.tex.blit_buffer(buffer_view, colorfmt="bgra", bufferfmt="ubyte")
             else:
-                arr = np.frombuffer(buffer_view, dtype=np.uint8).reshape(height, width, 4)
+                arr = None
+                stride = width * 4
 
                 for rx, ry, rw, rh in dirty_rects:
                     # Clamp boundaries safely
@@ -782,15 +816,35 @@ class CefWebView(Widget):
                     if rw == 0 or rh == 0:
                         continue
 
-                    region = arr[ry : ry + rh, rx : rx + rw, :]
+                    if rx == 0 and rw == width:
+                        # Full-width scanlines: slice directly from the 1D buffer_view (zero copy)
+                        sub_mv = buffer_view[ry * stride : (ry + rh) * stride]
+                        self.tex.blit_buffer(
+                            sub_mv,
+                            size=(rw, rh),
+                            pos=(0, ry),
+                            colorfmt="bgra",
+                            bufferfmt="ubyte",
+                        )
+                    else:
+                        # Sub-rectangle: extract rows and columns via NumPy
+                        if arr is None:
+                            arr = np.frombuffer(buffer_view, dtype=np.uint8).reshape(
+                                height, width, 4
+                            )
 
-                    self.tex.blit_buffer(
-                        region,
-                        size=(rw, rh),
-                        pos=(rx, ry),
-                        colorfmt="bgra",
-                        bufferfmt="ubyte",
-                    )
+                        sub = arr[ry : ry + rh, rx : rx + rw, :]
+                        region = np.ascontiguousarray(sub).reshape(-1)
+                        if not region.flags.writeable:
+                            region = region.copy()
+
+                        self.tex.blit_buffer(
+                            region,
+                            size=(rw, rh),
+                            pos=(rx, ry),
+                            colorfmt="bgra",
+                            bufferfmt="ubyte",
+                        )
 
             self.canvas.ask_update()
 

@@ -1,4 +1,9 @@
 import os
+import sys
+
+# Ensure examples/kivy directory is on sys.path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 import pybindcef
 from kivy.config import Config
 
@@ -11,7 +16,7 @@ from carbonkivy.app import CarbonApp
 from kivy.lang import Builder
 from kivy import platform
 from kivy.core.window import Window
-from .cef_webview import CefWebView, init_cef  # noqa: E402
+from cef_webview import CefWebView, init_cef  # noqa: E402
 
 app_kv = """
 Screen:

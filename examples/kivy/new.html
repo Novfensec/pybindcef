@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interactive Digital Clock</title>
+    <style>
+        :root {
+            --bg-color: #121212;
+            --card-bg: #1e1e1e;
+            --text-primary: #00ffcc;
+            --text-secondary: #aaaaaa;
+            --border-color: #333333;
+            --btn-bg: #2a2a2a;
+            --btn-hover: #3a3a3a;
+            --btn-text: #ffffff;
+        }
+
+        body.light-theme {
+            --bg-color: #f0f2f5;
+            --card-bg: #ffffff;
+            --text-primary: #0066cc;
+            --text-secondary: #555555;
+            --border-color: #dcdcdc;
+            --btn-bg: #e4e6eb;
+            --btn-hover: #d8dadf;
+            --btn-text: #1c1e21;
+        }
+
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            background-color: var(--bg-color);
+            font-family: 'Courier New', Courier, monospace;
+            transition: background-color 0.3s ease;
+        }
+
+        .clock-container {
+            background-color: var(--card-bg);
+            padding: 35px 50px;
+            border-radius: 16px;
+            box-shadow: 0 8px 25px rgba(0, 0, 0, 0.25);
+            text-align: center;
+            border: 1px solid var(--border-color);
+            transition: background-color 0.3s ease, border-color 0.3s ease;
+        }
+
+        #clock {
+            font-size: 4rem;
+            font-weight: bold;
+            color: var(--text-primary);
+            letter-spacing: 3px;
+            transition: color 0.3s ease;
+        }
+
+        #date {
+            font-size: 1.2rem;
+            color: var(--text-secondary);
+            margin-top: 10px;
+            margin-bottom: 25px;
+        }
+
+        .controls {
+            display: flex;
+            gap: 12px;
+            justify-content: center;
+            flex-wrap: wrap;
+        }
+
+        button {
+            background-color: var(--btn-bg);
+            color: var(--btn-text);
+            border: 1px solid var(--border-color);
+            padding: 10px 16px;
+            border-radius: 8px;
+            font-family: system-ui, -apple-system, sans-serif;
+            font-size: 0.9rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background-color 0.2s ease, transform 0.1s ease;
+        }
+
+        button:hover {
+            background-color: var(--btn-hover);
+        }
+
+        button:active {
+            transform: scale(0.96);
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="clock-container">
+        <div id="clock">00:00:00</div>
+        <div id="date">Loading date...</div>
+
+        <div class="controls">
+            <button id="format-btn">Switch to 24-Hour</button>
+            <button id="seconds-btn">Hide Seconds</button>
+            <button id="theme-btn">Light Mode</button>
+        </div>
+    </div>
+
+    <script>
+        // State variables for interactive settings
+        let is24Hour = false;
+        let showSeconds = true;
+
+        const clockEl = document.getElementById('clock');
+        const dateEl = document.getElementById('date');
+        const formatBtn = document.getElementById('format-btn');
+        const secondsBtn = document.getElementById('seconds-btn');
+        const themeBtn = document.getElementById('theme-btn');
+
+        function updateClock() {
+            const now = new Date();
+            let hours = now.getHours();
+            const minutes = String(now.getMinutes()).padStart(2, '0');
+            const seconds = String(now.getSeconds()).padStart(2, '0');
+            let ampm = '';
+
+            if (!is24Hour) {
+                ampm = hours >= 12 ? ' PM' : ' AM';
+                hours = hours % 12;
+                hours = hours ? hours : 12;
+            }
+
+            const formattedHours = String(hours).padStart(2, '0');
+            const secondsPart = showSeconds ? `:${seconds}` : '';
+
+            clockEl.textContent = `${formattedHours}:${minutes}${secondsPart}${ampm}`;
+
+            const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
+            dateEl.textContent = now.toLocaleDateString(undefined, options);
+        }
+
+        // Button 1: Toggle 12h / 24h format
+        formatBtn.addEventListener('click', () => {
+            is24Hour = !is24Hour;
+            formatBtn.textContent = is24Hour ? 'Switch to 12-Hour' : 'Switch to 24-Hour';
+            updateClock();
+        });
+
+        // Button 2: Toggle Seconds visibility
+        secondsBtn.addEventListener('click', () => {
+            showSeconds = !showSeconds;
+            secondsBtn.textContent = showSeconds ? 'Hide Seconds' : 'Show Seconds';
+            updateClock();
+        });
+
+        // Button 3: Toggle Dark / Light Theme
+        themeBtn.addEventListener('click', () => {
+            document.body.classList.toggle('light-theme');
+            const isLight = document.body.classList.contains('light-theme');
+            themeBtn.textContent = isLight ? 'Dark Mode' : 'Light Mode';
+        });
+
+        // Initialize and start interval
+        updateClock();
+        setInterval(updateClock, 1000);
+    </script>
+
+</body>
+
+</html>
