@@ -769,17 +769,12 @@ class CefWebView(Widget):
                 tex_resized = True
 
             if tex_resized or not dirty_rects:
-                # Full upload on resize or if CEF gives no dirty rects.
                 self.tex.blit_buffer(buffer_view, colorfmt="bgra", bufferfmt="ubyte")
             else:
-                # Partial upload: wrap full buffer as a 2-D numpy view (no copy).
-                # Shape is (height, width*4) so we can slice rows cheaply.
-                arr = np.frombuffer(buffer_view, dtype=np.uint8).reshape(
-                    height, width * 4
-                )
+                arr = np.frombuffer(buffer_view, dtype=np.uint8).reshape(height, width, 4)
 
                 for rx, ry, rw, rh in dirty_rects:
-                    # Clamp to actual texture dimensions.
+                    # Clamp boundaries safely
                     rx = max(0, min(rx, width))
                     ry = max(0, min(ry, height))
                     rw = max(0, min(rw, width - rx))
@@ -787,19 +782,10 @@ class CefWebView(Widget):
                     if rw == 0 or rh == 0:
                         continue
 
-                    # Slice the contiguous rows for this rect and, within each
-                    # row, only the columns that belong to the dirty region.
-                    # Result shape: (rh, rw*4) — C-contiguous after ascontiguousarray.
-                    region = np.ascontiguousarray(
-                        arr[ry : ry + rh, rx * 4 : (rx + rw) * 4]
-                    )
+                    region = arr[ry : ry + rh, rx : rx + rw, :]
 
-                    # The Scale(1,-1,1) canvas transform flips the whole texture
-                    # visually. A full blit_buffer maps CEF row N -> texture y=N
-                    # with no extra flip, so dirty rects must use the same mapping:
-                    # pos y = ry directly.
                     self.tex.blit_buffer(
-                        region.tobytes(),
+                        region,
                         size=(rw, rh),
                         pos=(rx, ry),
                         colorfmt="bgra",
@@ -807,8 +793,12 @@ class CefWebView(Widget):
                     )
 
             self.canvas.ask_update()
+
         except Exception as e:
             print(f"Paint error: {e}")
+        finally:
+            if hasattr(buffer_view, "release"):
+                buffer_view.release()
 
     def update_cef(self, dt):
         pybindcef.do_work()

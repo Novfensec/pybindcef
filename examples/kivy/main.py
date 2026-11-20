@@ -11,7 +11,7 @@ from carbonkivy.app import CarbonApp
 from kivy.lang import Builder
 from kivy import platform
 from kivy.core.window import Window
-from cef_webview import CefWebView, init_cef  # noqa: E402
+from .cef_webview import CefWebView, init_cef  # noqa: E402
 
 app_kv = """
 Screen:
