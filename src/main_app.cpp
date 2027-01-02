@@ -17,8 +17,16 @@ void PyCefApp::OnBeforeCommandLineProcessing(const CefString &process_type,
         // Software-only offscreen rendering path (e.g. headless environments).
         command_line->AppendSwitch("disable-gpu");
         command_line->AppendSwitch("disable-gpu-compositing");
+        command_line->AppendSwitch("disable-gpu-sandbox");
     }
-#if defined(__linux__)
+#if defined(_WIN32)
+    else
+    {
+        // Prevent D3D11 DirectComposition CHECK crash when ShowDevTools opens a
+        // native Chrome-style popup window in a windowless OSR process.
+        command_line->AppendSwitch("disable-direct-composition");
+    }
+#elif defined(__linux__)
     else
     {
         // Linux OnAcceleratedPaint DMA-BUF export requires ANGLE gl-egl on Ozone.
@@ -28,7 +36,6 @@ void PyCefApp::OnBeforeCommandLineProcessing(const CefString &process_type,
             command_line->AppendSwitchWithValue("ozone-platform-hint", "auto");
     }
 #endif
-    command_line->AppendSwitch("disable-gpu-sandbox");
 
     // Allow all autoplay without requiring a user gesture first.
     // This is the correct place — CefBrowserSettings has no autoplay_policy field.

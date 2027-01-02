@@ -215,12 +215,16 @@ struct BrowserInstance
     {
         if (!browser || !browser->GetHost())
             return;
+        class DevToolsClient : public CefClient
+        {
+            IMPLEMENT_REFCOUNTING(DevToolsClient);
+        };
         CefWindowInfo wi;
 #if defined(_WIN32)
         wi.SetAsPopup(nullptr, "DevTools");
 #endif
         CefBrowserSettings bs;
-        browser->GetHost()->ShowDevTools(wi, nullptr, bs, CefPoint());
+        browser->GetHost()->ShowDevTools(wi, new DevToolsClient(), bs, CefPoint());
     }
 
     void close_dev_tools()
