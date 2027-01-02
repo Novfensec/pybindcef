@@ -40,7 +40,8 @@
 # debug information files
 *.dwo
 
-build
+build*
+.kivy
 *.log
 web_cache
 
@@ -58,3 +59,5 @@ dist
 __pycache__/
 *.pyc
 *.pyo
+
+*backup

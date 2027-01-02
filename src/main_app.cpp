@@ -1,6 +1,7 @@
 #include "main_app.h"
 
-PyCefApp::PyCefApp(const std::string &res_path) : resources_path_(res_path) {}
+PyCefApp::PyCefApp(const std::string &res_path, bool disable_gpu)
+    : resources_path_(res_path), disable_gpu_(disable_gpu) {}
 
 void PyCefApp::OnBeforeCommandLineProcessing(const CefString &process_type,
                                              CefRefPtr<CefCommandLine> command_line)
@@ -11,9 +12,22 @@ void PyCefApp::OnBeforeCommandLineProcessing(const CefString &process_type,
     // std::string locales_p = resources_path_ + "/locales";
     // command_line->AppendSwitchWithValue("locales-dir-path", CefString(locales_p));
 
-    // Disable GPU compositing (offscreen rendering uses software path).
-    command_line->AppendSwitch("disable-gpu");
-    command_line->AppendSwitch("disable-gpu-compositing");
+    if (disable_gpu_)
+    {
+        // Software-only offscreen rendering path (e.g. headless environments).
+        command_line->AppendSwitch("disable-gpu");
+        command_line->AppendSwitch("disable-gpu-compositing");
+    }
+#if defined(__linux__)
+    else
+    {
+        // Linux OnAcceleratedPaint DMA-BUF export requires ANGLE gl-egl on Ozone.
+        if (!command_line->HasSwitch("use-angle"))
+            command_line->AppendSwitchWithValue("use-angle", "gl-egl");
+        if (!command_line->HasSwitch("ozone-platform-hint"))
+            command_line->AppendSwitchWithValue("ozone-platform-hint", "auto");
+    }
+#endif
     command_line->AppendSwitch("disable-gpu-sandbox");
 
     // Allow all autoplay without requiring a user gesture first.

@@ -335,7 +335,7 @@ _YT_ADSKIP_JS = """
 """
 
 
-def init_cef(worker_exe, resources_dir, base_dir=None):
+def init_cef(worker_exe, resources_dir, base_dir=None, cache_path="", disable_gpu=False):
     """
     Initialize the CEF subprocess. Call this exactly once, before
     creating any CefWebView widgets.
@@ -344,6 +344,8 @@ def init_cef(worker_exe, resources_dir, base_dir=None):
     :param resources_dir: name of the CEF resources directory
     :param base_dir: directory to resolve paths relative to.
                       Defaults to cwd.
+    :param cache_path: optional cache directory path (":memory:" for in-memory).
+    :param disable_gpu: set True to force software-only compositing.
     """
     if base_dir is None:
         base_dir = os.getcwd()
@@ -356,7 +358,7 @@ def init_cef(worker_exe, resources_dir, base_dir=None):
     if not os.path.isabs(res_path):
         res_path = os.path.join(base_dir, resources_dir)
 
-    pybindcef.initialize(worker_path, res_path)
+    pybindcef.initialize(worker_path, res_path, cache_path, disable_gpu)
 
 
 class CefWebView(Widget):
@@ -394,7 +396,7 @@ class CefWebView(Widget):
     fps = NumericProperty(60)
     initial_zoom = NumericProperty(1.0)
     texture_size = ListProperty([800, 600])
-    shared_texture_enabled = BooleanProperty(False)
+    shared_texture_enabled = BooleanProperty(platform in ("win", "linux"))
     scroll_step = NumericProperty(120)
 
     on_load_start = ObjectProperty(None, allownone=True)
@@ -423,6 +425,13 @@ class CefWebView(Widget):
         self.mapped = False
         self.current_handle = 0
         self.tex = Texture.create(size=tuple(self.texture_size), colorfmt="bgra")
+        self._using_shared_texture = False
+        if self.shared_texture_enabled and pybindcef.is_gpu_interop_supported():
+            # Force Kivy to allocate the single persistent OpenGL texture ID
+            # upfront; pybindcef copies every CEF frame into a persistent VRAM
+            # D3D11 texture registered against this one ID across resizes.
+            self.tex.bind()
+            self._using_shared_texture = True
 
         self._cef_focused = False
         self._keyboard = None
@@ -444,7 +453,7 @@ class CefWebView(Widget):
             url=self.start_url,
             on_cpu_paint=self._on_cpu_paint,
             on_gpu_paint=self._on_gpu_paint,
-            shared_texture_enabled=self.shared_texture_enabled,
+            shared_texture_enabled=self._using_shared_texture,
             fps=self.fps,
             on_load_start=self._dispatch_load_start,
             on_load_end=self._dispatch_load_end,
@@ -464,6 +473,15 @@ class CefWebView(Widget):
             on_find_result=self._dispatch_find_result,
             on_fullscreen_mode_change=self._dispatch_fullscreen_mode_change,
         )
+
+        if self._using_shared_texture:
+            if self.browser.bind_gpu_texture(self.tex.id):
+                self.current_handle = self.tex.id
+                self.mapped = True
+            else:
+                self._using_shared_texture = False
+
+        self._last_browser_size = (0, 0)
 
         Clock.schedule_once(
             lambda dt: self.browser.set_zoom_level(self.initial_zoom), 1.5
@@ -769,7 +787,8 @@ class CefWebView(Widget):
         if not hasattr(self, "browser") or not hasattr(self, "rect"):
             return
         w, h = int(self.size[0]), int(self.size[1])
-        if w > 0 and h > 0 and self.browser:
+        if w > 0 and h > 0 and self.browser and (w, h) != self._last_browser_size:
+            self._last_browser_size = (w, h)
             self.browser.resize(w, h)
         if hasattr(self, "rect"):
             self.rect.pos = self.pos
@@ -777,10 +796,12 @@ class CefWebView(Widget):
         if hasattr(self, "translate"):
             self.translate.y = 2 * self.y + self.size[1]
 
-    def _on_gpu_paint(self, handle_id, width, height):
-        if handle_id != self.current_handle:
-            self.browser.map_gpu_texture(handle_id, self.tex.id, width, height)
-            self.current_handle = handle_id
+    def _on_gpu_paint(self, tex_id, width, height):
+        # pybindcef has already reopened CEF's rotating shared handle, copied
+        # the frame purely in VRAM into our persistent destination texture,
+        # flushed D3D11, and re-locked this single OpenGL texture ID.
+        if tex_id and not self.mapped:
+            self.current_handle = tex_id
             self.mapped = True
         self.canvas.ask_update()
 
@@ -908,6 +929,7 @@ class CefWebView(Widget):
 
     def close(self):
         """Close this browser instance."""
+        self.browser.release_gpu_texture()
         self.browser.close()
 
     def enable_adblock(self, blocker=None, load_async=True, yt_adskip=True):

@@ -1,8 +1,8 @@
 #include "main_client.h"
 
-MainClient::MainClient(BrowserCallbacks *cb)
+MainClient::MainClient(BrowserCallbacks *cb, GpuTextureBridge *gpu_bridge)
 {
-    render_handler_ = new RenderHandler(cb);
+    render_handler_ = new RenderHandler(cb, gpu_bridge);
     lifespan_handler_ = new LifeSpanHandler(cb);
     load_handler_ = new LoadHandler(cb);
     display_handler_ = new DisplayHandler(cb);
