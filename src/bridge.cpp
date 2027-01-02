@@ -5,6 +5,7 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/functional.h>
 #include <pybind11/stl.h>
+#include <cmath>
 #include <memory>
 #include <string>
 
@@ -22,6 +23,7 @@ namespace py = pybind11;
 struct BrowserInstance
 {
     BrowserCallbacks callbacks;
+    GpuTextureBridge gpu_bridge;
     CefRefPtr<CefBrowser> browser;
     CefRefPtr<MainClient> client;
 
@@ -92,14 +94,43 @@ struct BrowserInstance
             browser->GetHost()->SetFocus(focused);
     }
 
+    void set_device_scale_factor(float factor)
+    {
+        if (!client || factor <= 0.0f)
+            return;
+        auto rh = client->GetCustomRenderHandler();
+        if (std::fabs(rh->device_scale_factor_ - factor) < 0.001f)
+            return;
+        rh->device_scale_factor_ = factor;
+        if (browser && browser->GetHost())
+        {
+            browser->GetHost()->NotifyScreenInfoChanged();
+            browser->GetHost()->WasResized();
+            browser->GetHost()->Invalidate(PET_VIEW);
+        }
+    }
+
+    float get_device_scale_factor() const
+    {
+        if (!client)
+            return 1.0f;
+        return client->GetCustomRenderHandler()->device_scale_factor_;
+    }
+
     void resize(int w, int h)
     {
-        if (!client || !browser)
+        if (!client || w <= 0 || h <= 0)
             return;
-        client->GetCustomRenderHandler()->width_ = w;
-        client->GetCustomRenderHandler()->height_ = h;
-        browser->GetHost()->WasResized();
-        browser->GetHost()->Invalidate(PET_VIEW);
+        auto rh = client->GetCustomRenderHandler();
+        if (rh->width_ == w && rh->height_ == h)
+            return;
+        rh->width_ = w;
+        rh->height_ = h;
+        if (browser && browser->GetHost())
+        {
+            browser->GetHost()->WasResized();
+            browser->GetHost()->Invalidate(PET_VIEW);
+        }
     }
 
     void send_mouse_event(int x, int y, int event_type, bool is_up, int button_type,
@@ -203,6 +234,7 @@ struct BrowserInstance
         if (browser && browser->GetHost())
             browser->GetHost()->CloseBrowser(true);
         browser = nullptr;
+        gpu_bridge.release();
     }
 
     void start_download(const std::string &url)
@@ -212,15 +244,33 @@ struct BrowserInstance
     }
 
     //
-    // GPU helpers (delegated to platform layer)
+    // GPU helpers (persistent VRAM destination texture per browser instance)
     //
-    void map_gpu_texture(uint64_t handle_id, uint32_t tex_id, int w, int h)
+    bool bind_gpu_texture(uint32_t tex_id)
     {
-        platform_map_gpu_texture(handle_id, tex_id, w, h);
+        return gpu_bridge.bind_gl_texture(tex_id);
     }
 
-    void lock_texture_fn() { ::lock_texture(); }
-    void unlock_texture_fn() { ::unlock_texture(); }
+    void release_gpu_texture()
+    {
+        gpu_bridge.release();
+    }
+
+    uint32_t get_gpu_texture_id() const
+    {
+        return gpu_bridge.gl_texture_id();
+    }
+
+    // Backwards-compatible alias: ignores CEF's transient handle_id because
+    // OnAcceleratedPaint now copies into the persistent VRAM texture inside
+    // the callback before returning.
+    bool map_gpu_texture(uint64_t /*handle_id*/, uint32_t tex_id, int /*w*/, int /*h*/)
+    {
+        return gpu_bridge.bind_gl_texture(tex_id);
+    }
+
+    bool lock_texture_fn() { return gpu_bridge.lock_for_gl(); }
+    bool unlock_texture_fn() { return gpu_bridge.unlock_for_gl(); }
 };
 
 PYBIND11_MODULE(_pybindcef, m)
@@ -243,6 +293,8 @@ PYBIND11_MODULE(_pybindcef, m)
         .def("get_url", &BrowserInstance::get_url)
 
         .def("set_focus", &BrowserInstance::set_focus, py::arg("focused"))
+        .def("set_device_scale_factor", &BrowserInstance::set_device_scale_factor, py::arg("factor"))
+        .def("get_device_scale_factor", &BrowserInstance::get_device_scale_factor)
         .def("resize", &BrowserInstance::resize, py::arg("w"), py::arg("h"))
         .def("send_mouse_event", &BrowserInstance::send_mouse_event,
              py::arg("x"), py::arg("y"), py::arg("event_type"),
@@ -265,6 +317,10 @@ PYBIND11_MODULE(_pybindcef, m)
         .def("close", &BrowserInstance::close)
         .def("start_download", &BrowserInstance::start_download, py::arg("url"))
 
+        .def("bind_gpu_texture", &BrowserInstance::bind_gpu_texture,
+             py::arg("tex_id"))
+        .def("release_gpu_texture", &BrowserInstance::release_gpu_texture)
+        .def("get_gpu_texture_id", &BrowserInstance::get_gpu_texture_id)
         .def("map_gpu_texture", &BrowserInstance::map_gpu_texture,
              py::arg("handle_id"), py::arg("tex_id"), py::arg("w"), py::arg("h"))
         .def("lock_texture", &BrowserInstance::lock_texture_fn)
@@ -387,10 +443,11 @@ PYBIND11_MODULE(_pybindcef, m)
     //
 
     m.def(
-        "initialize", [](const std::string &sub_path, const std::string &res_path, const std::string &cache_path = "")
-        { return platform_initialize_cef(sub_path, res_path, cache_path); }, py::arg("worker_exe"), py::arg("resources_dir"), py::arg("cache_path") = "");
+        "initialize", [](const std::string &sub_path, const std::string &res_path, const std::string &cache_path = "", bool disable_gpu = false)
+        { return platform_initialize_cef(sub_path, res_path, cache_path, disable_gpu); },
+        py::arg("worker_exe"), py::arg("resources_dir"), py::arg("cache_path") = "", py::arg("disable_gpu") = false);
 
-    m.def("create_browser", [](std::string url, py::object on_cpu_paint, py::object on_gpu_paint, bool shared_texture_enabled, int fps, py::object on_before_popup, py::object on_load_start, py::object on_load_end, py::object on_load_error, py::object on_address_change, py::object on_title_change, py::object on_loading_state_change, py::object on_favicon_url_change, py::object on_console_message, py::object on_before_download, py::object on_download_updated, py::object on_context_menu, py::object on_js_alert, py::object on_js_confirm, py::object on_js_prompt, py::object on_find_result, py::object on_fullscreen_mode_change) -> std::shared_ptr<BrowserInstance>
+    m.def("create_browser", [](std::string url, py::object on_cpu_paint, py::object on_gpu_paint, bool shared_texture_enabled, int fps, float device_scale_factor, py::object on_before_popup, py::object on_load_start, py::object on_load_end, py::object on_load_error, py::object on_address_change, py::object on_title_change, py::object on_loading_state_change, py::object on_favicon_url_change, py::object on_console_message, py::object on_before_download, py::object on_download_updated, py::object on_context_menu, py::object on_js_alert, py::object on_js_confirm, py::object on_js_prompt, py::object on_find_result, py::object on_fullscreen_mode_change) -> std::shared_ptr<BrowserInstance>
           {
 
         auto inst = std::make_shared<BrowserInstance>();
@@ -438,7 +495,9 @@ PYBIND11_MODULE(_pybindcef, m)
         MainClient takes a raw pointer into inst->callbacks.
         inst lives on the heap (shared_ptr) and is kept alive by Python.
         */
-        inst->client = new MainClient(&inst->callbacks);
+        inst->client = new MainClient(&inst->callbacks, &inst->gpu_bridge);
+        if (device_scale_factor > 0.0f)
+            inst->client->GetCustomRenderHandler()->device_scale_factor_ = device_scale_factor;
 
         // Store a raw pointer to inst so LifeSpanHandler can assign inst->browser.
         // We temporarily keep a raw alias — safe because inst is alive.
@@ -460,7 +519,7 @@ PYBIND11_MODULE(_pybindcef, m)
         CefBrowserHost::CreateBrowser(
             window_info, inst->client, url, settings, nullptr, nullptr);
 
-        return inst; }, py::arg("url"), py::arg("on_cpu_paint") = py::none(), py::arg("on_gpu_paint") = py::none(), py::arg("shared_texture_enabled") = false, py::arg("fps") = 60, py::arg("on_before_popup") = py::none(), py::arg("on_load_start") = py::none(), py::arg("on_load_end") = py::none(), py::arg("on_load_error") = py::none(), py::arg("on_address_change") = py::none(), py::arg("on_title_change") = py::none(), py::arg("on_loading_state_change") = py::none(), py::arg("on_favicon_url_change") = py::none(), py::arg("on_console_message") = py::none(), py::arg("on_before_download") = py::none(), py::arg("on_download_updated") = py::none(), py::arg("on_context_menu") = py::none(), py::arg("on_js_alert") = py::none(), py::arg("on_js_confirm") = py::none(), py::arg("on_js_prompt") = py::none(), py::arg("on_find_result") = py::none(), py::arg("on_fullscreen_mode_change") = py::none());
+        return inst; }, py::arg("url"), py::arg("on_cpu_paint") = py::none(), py::arg("on_gpu_paint") = py::none(), py::arg("shared_texture_enabled") = false, py::arg("fps") = 60, py::arg("device_scale_factor") = 1.0f, py::arg("on_before_popup") = py::none(), py::arg("on_load_start") = py::none(), py::arg("on_load_end") = py::none(), py::arg("on_load_error") = py::none(), py::arg("on_address_change") = py::none(), py::arg("on_title_change") = py::none(), py::arg("on_loading_state_change") = py::none(), py::arg("on_favicon_url_change") = py::none(), py::arg("on_console_message") = py::none(), py::arg("on_before_download") = py::none(), py::arg("on_download_updated") = py::none(), py::arg("on_context_menu") = py::none(), py::arg("on_js_alert") = py::none(), py::arg("on_js_confirm") = py::none(), py::arg("on_js_prompt") = py::none(), py::arg("on_find_result") = py::none(), py::arg("on_fullscreen_mode_change") = py::none());
 
     m.def("do_work", []()
           { CefDoMessageLoopWork(); });
@@ -469,4 +528,5 @@ PYBIND11_MODULE(_pybindcef, m)
           { CefShutdown(); });
 
     m.def("init_graphics", &init_graphics_bridge);
+    m.def("is_gpu_interop_supported", &is_gpu_interop_supported);
 }

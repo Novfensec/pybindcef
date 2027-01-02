@@ -20,7 +20,7 @@ BrowserInstance (in bridge.cpp) and outlives every handler.
 class MainClient : public CefClient
 {
 public:
-    explicit MainClient(BrowserCallbacks *cb);
+    explicit MainClient(BrowserCallbacks *cb, GpuTextureBridge *gpu_bridge);
 
     CefRefPtr<CefRenderHandler> GetRenderHandler() override;
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override;

@@ -78,6 +78,7 @@ else()
     target_link_libraries(_pybindcef PRIVATE
         ${CEF_DLL_WRAPPER_ROOT}/libcef_dll_wrapper.a
         ${CEF_ROOT}/Release/libcef.so
+        ${CMAKE_DL_LIBS}
     )
     set_target_properties(_pybindcef PROPERTIES
         INSTALL_RPATH "$ORIGIN/../pybindcef.libs"

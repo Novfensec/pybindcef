@@ -1,7 +1,7 @@
 #include "platform_utils.h"
 #include "main_app.h"
 
-bool platform_initialize_cef(const std::string &sub_path, const std::string &res_path, const std::string &cache_path)
+bool platform_initialize_cef(const std::string &sub_path, const std::string &res_path, const std::string &cache_path, bool disable_gpu)
 {
     int argc = 1;
     char *argv[] = {(char *)"pybindcef"};
@@ -28,7 +28,7 @@ bool platform_initialize_cef(const std::string &sub_path, const std::string &res
     std::string log_p = res_path + "/cef.log";
     CefString(&settings.log_file).FromASCII(log_p.c_str());
 
-    CefRefPtr<PyCefApp> app(new PyCefApp(res_path));
+    CefRefPtr<PyCefApp> app(new PyCefApp(res_path, disable_gpu));
 
     return CefInitialize(args, settings, app, nullptr);
 }
