@@ -41,7 +41,7 @@ import threading
 import urllib.request
 
 from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QEventPoint, QImage, QInputDevice, QPainter, QSurfaceFormat
+from PyQt6.QtGui import QEventPoint, QImage, QInputDevice, QPainter, QSurfaceFormat, QVector2D
 from PyQt6.QtOpenGL import (
     QOpenGLBuffer,
     QOpenGLShader,
@@ -55,6 +55,7 @@ import pybindcef
 # OpenGL constants (no PyOpenGL dependency required)
 # ---------------------------------------------------------------------------
 GL_COLOR_BUFFER_BIT = 0x4000
+GL_VIEWPORT = 0x0BA2
 GL_TRIANGLE_STRIP = 0x0005
 GL_TEXTURE_2D = 0x0DE1
 GL_TEXTURE0 = 0x84C0
@@ -384,6 +385,9 @@ def _load_gl_procs(gl_context):
         "glDrawArrays": resolve(
             "glDrawArrays", None, [ctypes.c_uint, ctypes.c_int, ctypes.c_int]
         ),
+        "glGetIntegerv": resolve(
+            "glGetIntegerv", None, [ctypes.c_uint, ctypes.POINTER(ctypes.c_int)]
+        ),
     }
 
 
@@ -393,10 +397,15 @@ def _build_shaders(gl_context):
         vert = """
             attribute vec2 aPos;
             attribute vec2 aUV;
+            uniform vec2 uScale;
             varying vec2 vUV;
             void main() {
                 vUV = aUV;
-                gl_Position = vec4(aPos, 0.0, 1.0);
+                vec2 pos = vec2(
+                    -1.0 + (aPos.x + 1.0) * uScale.x,
+                    1.0 - (1.0 - aPos.y) * uScale.y
+                );
+                gl_Position = vec4(pos, 0.0, 1.0);
             }
         """
         frag = """
@@ -415,10 +424,15 @@ def _build_shaders(gl_context):
             #version 330 core
             layout(location = 0) in vec2 aPos;
             layout(location = 1) in vec2 aUV;
+            uniform vec2 uScale;
             out vec2 vUV;
             void main() {
                 vUV = aUV;
-                gl_Position = vec4(aPos, 0.0, 1.0);
+                vec2 pos = vec2(
+                    -1.0 + (aPos.x + 1.0) * uScale.x,
+                    1.0 - (1.0 - aPos.y) * uScale.y
+                );
+                gl_Position = vec4(pos, 0.0, 1.0);
             }
         """
         frag = """
@@ -435,10 +449,15 @@ def _build_shaders(gl_context):
             #version 120
             attribute vec2 aPos;
             attribute vec2 aUV;
+            uniform vec2 uScale;
             varying vec2 vUV;
             void main() {
                 vUV = aUV;
-                gl_Position = vec4(aPos, 0.0, 1.0);
+                vec2 pos = vec2(
+                    -1.0 + (aPos.x + 1.0) * uScale.x,
+                    1.0 - (1.0 - aPos.y) * uScale.y
+                );
+                gl_Position = vec4(pos, 0.0, 1.0);
             }
         """
         frag = """
@@ -537,6 +556,8 @@ class CefWebView(QOpenGLWidget):
         self._image = None
         self._last_browser_size = (0, 0)
         self._last_dpr = 1.0
+        self._gpu_tex_size = (0, 0)
+        self._viewport_buf = (ctypes.c_int * 4)()
 
         # OpenGL state
         self._gl = None
@@ -660,6 +681,7 @@ class CefWebView(QOpenGLWidget):
         self._shader.enableAttributeArray(uv_loc)
         self._shader.setAttributeBuffer(uv_loc, GL_FLOAT, 2 * 4, 2, stride)
         self._shader.setUniformValue("uTex", 0)
+        self._shader.setUniformValue("uScale", QVector2D(1.0, 1.0))
         self._shader.release()
 
         self._vbo.release()
@@ -679,6 +701,8 @@ class CefWebView(QOpenGLWidget):
 
     def _on_gpu_paint(self, tex_id, width, height):
         if not self._is_closing:
+            if width > 0 and height > 0:
+                self._gpu_tex_size = (width, height)
             self.update()
 
     def _on_cpu_paint(self, buffer_view, width, height, dirty_rects):
@@ -746,7 +770,19 @@ class CefWebView(QOpenGLWidget):
                 tex_id = self.browser.get_gpu_texture_id()
                 try:
                     if tex_id:
+                        self._gl["glGetIntegerv"](GL_VIEWPORT, self._viewport_buf)
+                        fbo_w = self._viewport_buf[2]
+                        fbo_h = self._viewport_buf[3]
+                        tex_w, tex_h = self._gpu_tex_size
+                        if fbo_w > 0 and fbo_h > 0 and tex_w > 0 and tex_h > 0:
+                            # Anchor top-left at exact 1:1 physical pixel scale so
+                            # fractional DPR rounding (e.g. CEF ceil() vs Qt round())
+                            # never stretches the texture and smears text/1px lines.
+                            scale = QVector2D(tex_w / fbo_w, tex_h / fbo_h)
+                        else:
+                            scale = QVector2D(1.0, 1.0)
                         self._shader.bind()
+                        self._shader.setUniformValue("uScale", scale)
                         self._vao.bind()
                         if self._gl["glActiveTexture"] is not None:
                             self._gl["glActiveTexture"](GL_TEXTURE0)
