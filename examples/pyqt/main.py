@@ -1,384 +1,163 @@
-import ctypes
 import os
-import struct
 import sys
 
-from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QImage, QPainter, QSurfaceFormat
-from PyQt6.QtOpenGL import (
-    QOpenGLBuffer,
-    QOpenGLShader,
-    QOpenGLShaderProgram,
-    QOpenGLVertexArrayObject,
+# Ensure examples/pyqt directory is on sys.path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from PyQt6.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
 )
-from PyQt6.QtOpenGLWidgets import QOpenGLWidget
-from PyQt6.QtWidgets import QApplication
 import pybindcef
-
-GL_COLOR_BUFFER_BIT = 0x4000
-GL_TRIANGLE_STRIP = 0x0005
-GL_TEXTURE_2D = 0x0DE1
-GL_TEXTURE0 = 0x84C0
-GL_FLOAT = 0x1406
+from cef_webview import CefWebView, init_cef, set_process_dpi_aware
 
 
-def init_cef(
-    worker_exe=None,
-    resources_dir=None,
-    base_dir=None,
-    cache_path="",
-    disable_gpu=False,
-):
-    if base_dir is None:
-        base_dir = os.path.dirname(os.path.abspath(__file__))
-
-    worker_exe = worker_exe or pybindcef.WORKER_EXE
-    resources_dir = resources_dir or pybindcef.RESOURCES_DIR
-
-    worker_path = (
-        worker_exe if os.path.isabs(worker_exe) else os.path.join(base_dir, worker_exe)
-    )
-    res_path = (
-        resources_dir
-        if os.path.isabs(resources_dir)
-        else os.path.join(base_dir, resources_dir)
-    )
-
-    pybindcef.initialize(worker_path, res_path, cache_path, disable_gpu)
-
-
-def _load_gl_procs(gl_context):
-    """Load the minimal GL functions needed to draw pybindcef's persistent texture."""
-    if os.name == "nt":
-        lib = ctypes.WinDLL("opengl32")
-    elif gl_context.isOpenGLES():
-        lib = ctypes.CDLL("libGLESv2.so.2")
-    else:
-        lib = ctypes.CDLL("libGL.so.1")
-
-    def resolve(name, restype, argtypes):
-        fn = getattr(lib, name, None)
-        if fn is None:
-            addr = gl_context.getProcAddress(name.encode("ascii"))
-            if addr is not None:
-                ptr = int(addr)
-                if ptr:
-                    functype = (
-                        ctypes.WINFUNCTYPE if os.name == "nt" else ctypes.CFUNCTYPE
-                    )
-                    fn = functype(restype, *argtypes)(ptr)
-            return fn
-        fn.restype = restype
-        fn.argtypes = argtypes
-        return fn
-
-    return {
-        "glClearColor": resolve(
-            "glClearColor",
-            None,
-            [ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float],
-        ),
-        "glClear": resolve("glClear", None, [ctypes.c_uint]),
-        "glActiveTexture": resolve("glActiveTexture", None, [ctypes.c_uint]),
-        "glBindTexture": resolve(
-            "glBindTexture", None, [ctypes.c_uint, ctypes.c_uint]
-        ),
-        "glDrawArrays": resolve(
-            "glDrawArrays", None, [ctypes.c_uint, ctypes.c_int, ctypes.c_int]
-        ),
-    }
-
-
-def _build_shaders(gl_context):
-    fmt = gl_context.format()
-    if gl_context.isOpenGLES():
-        vert = """
-            attribute vec2 aPos;
-            attribute vec2 aUV;
-            varying vec2 vUV;
-            void main() {
-                vUV = aUV;
-                gl_Position = vec4(aPos, 0.0, 1.0);
-            }
-        """
-        frag = """
-            precision mediump float;
-            varying vec2 vUV;
-            uniform sampler2D uTex;
-            void main() {
-                gl_FragColor = texture2D(uTex, vUV);
-            }
-        """
-    elif (
-        fmt.majorVersion() >= 3
-        and fmt.profile() == QSurfaceFormat.OpenGLContextProfile.CoreProfile
-    ):
-        vert = """
-            #version 330 core
-            layout(location = 0) in vec2 aPos;
-            layout(location = 1) in vec2 aUV;
-            out vec2 vUV;
-            void main() {
-                vUV = aUV;
-                gl_Position = vec4(aPos, 0.0, 1.0);
-            }
-        """
-        frag = """
-            #version 330 core
-            in vec2 vUV;
-            out vec4 FragColor;
-            uniform sampler2D uTex;
-            void main() {
-                FragColor = texture(uTex, vUV);
-            }
-        """
-    else:
-        vert = """
-            #version 120
-            attribute vec2 aPos;
-            attribute vec2 aUV;
-            varying vec2 vUV;
-            void main() {
-                vUV = aUV;
-                gl_Position = vec4(aPos, 0.0, 1.0);
-            }
-        """
-        frag = """
-            #version 120
-            varying vec2 vUV;
-            uniform sampler2D uTex;
-            void main() {
-                gl_FragColor = texture2D(uTex, vUV);
-            }
-        """
-    return vert, frag
-
-
-class PyQtCefTest(QOpenGLWidget):
-    def __init__(
-        self,
-        start_url="https://testufo.com",
-        shared_texture_enabled=True,
-        fps=60,
-    ):
+class MainWindow(QMainWindow):
+    def __init__(self, start_url="https://google.com"):
         super().__init__()
-        self.setWindowTitle("PyQt6 CEF Test")
-        self.resize(800, 600)
+        self.setWindowTitle("Browser in PyQt6")
+        self.resize(1200, 800)
 
-        self._start_url = start_url
-        self._want_gpu = shared_texture_enabled
-        self._using_gpu = False
-        self._fps = fps
+        central = QWidget(self)
+        self.setCentralWidget(central)
+        layout = QVBoxLayout(central)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
 
-        self.browser = None
-        self._image = None
+        # Toolbar
+        self.toolbar = QWidget(central)
+        tb = QHBoxLayout(self.toolbar)
+        tb.setContentsMargins(8, 6, 8, 6)
+        tb.setSpacing(6)
 
-        self._gl = None
-        self._shader = None
-        self._vbo = None
-        self._vao = None
+        self.btn_back = QPushButton("<")
+        self.btn_back.setFixedWidth(32)
+        self.btn_fwd = QPushButton(">")
+        self.btn_fwd.setFixedWidth(32)
+        self.btn_reload = QPushButton("Reload")
+        self.btn_stop = QPushButton("Stop")
 
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self._pump_cef)
+        self.url_input = QLineEdit(start_url)
+        self.url_input.setPlaceholderText("Enter URL and press Enter")
 
-    def initializeGL(self):
-        ctx = self.context()
-        self._using_gpu = self._want_gpu and pybindcef.is_gpu_interop_supported()
+        self.find_input = QLineEdit()
+        self.find_input.setPlaceholderText("Find in page...")
+        self.find_input.setFixedWidth(180)
 
-        if self._using_gpu:
-            self._init_gl_resources(ctx)
+        self.btn_devtools = QPushButton("DevTools")
 
-        self.browser = pybindcef.create_browser(
-            url=self._start_url,
-            on_cpu_paint=self._on_cpu_paint,
-            on_gpu_paint=self._on_gpu_paint,
-            shared_texture_enabled=self._using_gpu,
-            fps=self._fps,
-            on_title_change=self.setWindowTitle,
+        tb.addWidget(self.btn_back)
+        tb.addWidget(self.btn_fwd)
+        tb.addWidget(self.btn_reload)
+        tb.addWidget(self.btn_stop)
+        tb.addWidget(self.url_input, stretch=1)
+        tb.addWidget(self.find_input)
+        tb.addWidget(self.btn_devtools)
+
+        # Status row
+        self.status_bar_widget = QWidget(central)
+        sb = QHBoxLayout(self.status_bar_widget)
+        sb.setContentsMargins(10, 2, 10, 4)
+        sb.setSpacing(12)
+
+        self.title_label = QLabel("Browser in PyQt6")
+        self.loading_label = QLabel("")
+        sb.addWidget(self.title_label, stretch=1)
+        sb.addWidget(self.loading_label)
+
+        # Browser widget
+        self.browser = CefWebView(
+            parent=central,
+            start_url=start_url,
+            on_before_download=self._on_before_download,
+            on_console_message=self._on_console,
         )
-        self.browser.resize(self.width(), self.height())
-        self.timer.start(0)
+        self.browser.enable_adblock()
 
-    def _init_gl_resources(self, ctx):
-        self._gl = _load_gl_procs(ctx)
+        layout.addWidget(self.toolbar)
+        layout.addWidget(self.status_bar_widget)
+        layout.addWidget(self.browser, stretch=1)
 
-        vert_src, frag_src = _build_shaders(ctx)
-        self._shader = QOpenGLShaderProgram(self)
-        if not self._shader.addShaderFromSourceCode(
-            QOpenGLShader.ShaderTypeBit.Vertex, vert_src
-        ):
-            raise RuntimeError(f"Vertex shader error: {self._shader.log()}")
-        if not self._shader.addShaderFromSourceCode(
-            QOpenGLShader.ShaderTypeBit.Fragment, frag_src
-        ):
-            raise RuntimeError(f"Fragment shader error: {self._shader.log()}")
-        if not self._shader.link():
-            raise RuntimeError(f"Shader link error: {self._shader.log()}")
-
-        # Fullscreen quad: (x, y, u, v) with top-down UV mapping to match
-        # D3D11 / DMA-BUF row-0-at-top textures.
-        quad_data = struct.pack(
-            "16f",
-            -1.0, -1.0, 0.0, 1.0,  # bottom-left
-            1.0, -1.0, 1.0, 1.0,   # bottom-right
-            -1.0, 1.0, 0.0, 0.0,   # top-left
-            1.0, 1.0, 1.0, 0.0,    # top-right
+        # Wire toolbar controls
+        self.btn_back.clicked.connect(self.browser.go_back)
+        self.btn_fwd.clicked.connect(self.browser.go_forward)
+        self.btn_reload.clicked.connect(self.browser.reload)
+        self.btn_stop.clicked.connect(self.browser.stop)
+        self.url_input.returnPressed.connect(
+            lambda: self.browser.load(self.url_input.text())
         )
+        self.find_input.returnPressed.connect(
+            lambda: self.browser.find(self.find_input.text())
+        )
+        self.btn_devtools.clicked.connect(self.browser.open_dev_tools)
 
-        self._vao = QOpenGLVertexArrayObject(self)
-        self._vao.create()
-        self._vao.bind()
+        # Wire browser signals
+        self.browser.title_changed.connect(self._on_title)
+        self.browser.address_changed.connect(self.url_input.setText)
+        self.browser.loading_state_changed.connect(self._on_loading_state)
+        self.browser.load_error.connect(
+            lambda code, text, url: print(f"[CEF] Load error {code} on {url}: {text}")
+        )
+        self.browser.before_popup.connect(
+            lambda url, frame, disp, gesture: self.browser.load(url)
+        )
+        self.browser.download_updated.connect(self._on_download_updated)
+        self.browser.find_result.connect(self._on_find_result)
+        self.browser.fullscreen_mode_changed.connect(self._on_fullscreen_mode_change)
 
-        self._vbo = QOpenGLBuffer(QOpenGLBuffer.Type.VertexBuffer)
-        self._vbo.create()
-        self._vbo.bind()
-        self._vbo.allocate(quad_data, len(quad_data))
+    def _on_title(self, title):
+        self.setWindowTitle(title or "Browser in PyQt6")
+        self.title_label.setText(title)
 
-        self._shader.bind()
-        pos_loc = self._shader.attributeLocation("aPos")
-        uv_loc = self._shader.attributeLocation("aUV")
-        stride = 4 * 4
-        self._shader.enableAttributeArray(pos_loc)
-        self._shader.setAttributeBuffer(pos_loc, GL_FLOAT, 0, 2, stride)
-        self._shader.enableAttributeArray(uv_loc)
-        self._shader.setAttributeBuffer(uv_loc, GL_FLOAT, 2 * 4, 2, stride)
-        self._shader.setUniformValue("uTex", 0)
-        self._shader.release()
+    def _on_loading_state(self, is_loading, can_back, can_fwd):
+        self.loading_label.setText("Loading..." if is_loading else "")
+        self.btn_back.setEnabled(can_back)
+        self.btn_fwd.setEnabled(can_fwd)
 
-        self._vbo.release()
-        self._vao.release()
+    def _on_before_download(self, name, url, mime):
+        downloads = os.path.join(os.path.expanduser("~"), "Downloads", name)
+        print(f"[CEF] Downloading -> {downloads}")
+        return downloads
 
-    def _pump_cef(self):
-        # Keep the widget's GL/EGL context current during do_work() so both
-        # Windows WGL_NV_DX_interop2 and Linux DMA-BUF EGLImage copies run
-        # synchronously inside OnAcceleratedPaint without deferral.
-        if self._using_gpu and self.isValid():
-            self.makeCurrent()
-            try:
-                pybindcef.do_work()
-            finally:
-                self.doneCurrent()
+    def _on_download_updated(self, path, total, recv, done, canceled):
+        if done:
+            print(f"[CEF] Download complete: {path}")
+        elif canceled:
+            print(f"[CEF] Download canceled: {path}")
+
+    def _on_console(self, level, msg, src, line):
+        labels = {0: "DBG", 1: "INF", 2: "WRN", 3: "ERR"}
+        print(f"[JS {labels.get(level, '?')}] {src}:{line}  {msg}")
+        return False
+
+    def _on_find_result(self, identifier, count, final):
+        if final:
+            self.find_input.setPlaceholderText(f"{count} match(es)")
+
+    def _on_fullscreen_mode_change(self, fullscreen):
+        self.toolbar.setVisible(not fullscreen)
+        self.status_bar_widget.setVisible(not fullscreen)
+        if fullscreen:
+            self.showFullScreen()
         else:
-            pybindcef.do_work()
-
-    def _on_gpu_paint(self, tex_id, width, height):
-        # pybindcef already copied the frame in VRAM into its single persistent
-        # GL texture ID; just schedule a repaint on Qt's frame loop.
-        self.update()
-
-    def _on_cpu_paint(self, buffer_view, width, height, dirty_rects):
-        src = None
-        painter = None
-        try:
-            if width <= 0 or height <= 0:
-                return
-
-            stride = width * 4
-            resized = (
-                self._image is None
-                or self._image.width() != width
-                or self._image.height() != height
-            )
-            is_full = (
-                resized
-                or not dirty_rects
-                or (
-                    len(dirty_rects) == 1
-                    and tuple(dirty_rects[0]) == (0, 0, width, height)
-                )
-            )
-
-            src = QImage(
-                buffer_view, width, height, stride, QImage.Format.Format_ARGB32
-            )
-
-            if is_full:
-                self._image = src.copy()
-            else:
-                painter = QPainter(self._image)
-                painter.setCompositionMode(
-                    QPainter.CompositionMode.CompositionMode_Source
-                )
-                for rx, ry, rw, rh in dirty_rects:
-                    rx = max(0, min(rx, width))
-                    ry = max(0, min(ry, height))
-                    rw = max(0, min(rw, width - rx))
-                    rh = max(0, min(rh, height - ry))
-                    if rw > 0 and rh > 0:
-                        painter.drawImage(rx, ry, src, rx, ry, rw, rh)
-                painter.end()
-                painter = None
-
-            self.update()
-        except Exception as e:
-            print(f"Paint error: {e}")
-        finally:
-            if painter is not None and painter.isActive():
-                painter.end()
-            src = None
-            if hasattr(buffer_view, "release"):
-                buffer_view.release()
-
-    def paintGL(self):
-        if self._using_gpu:
-            self._gl["glClearColor"](0.0, 0.0, 0.0, 1.0)
-            self._gl["glClear"](GL_COLOR_BUFFER_BIT)
-
-            if self.browser is not None and self.browser.lock_texture():
-                tex_id = self.browser.get_gpu_texture_id()
-                try:
-                    if tex_id:
-                        self._shader.bind()
-                        self._vao.bind()
-                        if self._gl["glActiveTexture"] is not None:
-                            self._gl["glActiveTexture"](GL_TEXTURE0)
-                        self._gl["glBindTexture"](GL_TEXTURE_2D, tex_id)
-                        self._gl["glDrawArrays"](GL_TRIANGLE_STRIP, 0, 4)
-                        self._gl["glBindTexture"](GL_TEXTURE_2D, 0)
-                        self._vao.release()
-                        self._shader.release()
-                finally:
-                    self.browser.unlock_texture()
-            return
-
-        painter = QPainter(self)
-        if self._image is not None:
-            painter.drawImage(0, 0, self._image)
-        else:
-            painter.drawText(
-                self.rect(), Qt.AlignmentFlag.AlignCenter, "Loading..."
-            )
-        painter.end()
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        size = event.size()
-        w, h = size.width(), size.height()
-        if self.browser is not None and w > 0 and h > 0:
-            self.browser.resize(w, h)
+            self.showNormal()
 
     def closeEvent(self, event):
-        self.timer.stop()
-        if self.browser is not None:
-            if self._using_gpu and self.isValid():
-                self.makeCurrent()
-                try:
-                    self.browser.release_gpu_texture()
-                    if self._vbo is not None:
-                        self._vbo.destroy()
-                    if self._vao is not None:
-                        self._vao.destroy()
-                finally:
-                    self.doneCurrent()
-            self.browser.close()
-            self.browser = None
+        self.browser.close_browser()
         pybindcef.shutdown()
         event.accept()
 
 
 if __name__ == "__main__":
+    set_process_dpi_aware()
     app = QApplication(sys.argv)
     init_cef()
-    window = PyQtCefTest()
+    window = MainWindow()
     window.show()
     sys.exit(app.exec())
