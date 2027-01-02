@@ -1,5 +1,14 @@
 # pybindcef
-High-performance Python bindings for Chromium Embedded Framework (CEF)
+High-performance Python bindings for Chromium Embedded Framework (CEF) with hardware-accelerated GPU rendering.
+
+## GPU-Accelerated Rendering (VRAM Persistent Textures)
+`pybindcef` supports smooth, low-latency off-screen rendering via CEF's `OnAcceleratedPaint` without copying frames through the CPU:
+
+- **Persistent VRAM destination texture**: Reopens CEF's rotating shared texture handle inside `OnAcceleratedPaint`, copies the frame purely in VRAM into a single persistent destination texture owned by `pybindcef`, and releases CEF's handle immediately before returning (CEF 124+/151 compliant — zero handle caching, no per-frame OpenGL re-registration).
+- **Windows**: D3D11 (`OpenSharedResource1` + `CopyResource` / `CopySubresourceRegion`) ↔ OpenGL via `WGL_NV_DX_interop2`.
+- **Linux**: DMA-BUF ↔ OpenGL via `EGL_EXT_image_dma_buf_import` / `EGLImageKHR` (requires an active EGL context such as `SDL_VIDEODRIVER=wayland` or `SDL_VIDEO_X11_FORCE_EGL=1`).
+- **Automatic fallback**: Falls back cleanly to CPU `OnPaint` when GPU interop is unavailable (or pass `disable_gpu=True` to `pybindcef.initialize()` for headless software-only environments).
+- **Key API**: `pybindcef.is_gpu_interop_supported()`, `browser.bind_gpu_texture(tex_id)`, `browser.get_gpu_texture_id()`, `browser.lock_texture()`, `browser.unlock_texture()`, and `browser.release_gpu_texture()`.
 
 Video testing: https://youtu.be/yWIah-r6sbw?si=O_uNuDDE8uSf6-Nk
 
