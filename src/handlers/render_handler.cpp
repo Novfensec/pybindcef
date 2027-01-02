@@ -10,6 +10,15 @@ void RenderHandler::GetViewRect(CefRefPtr<CefBrowser> browser, CefRect &rect)
     rect = CefRect(0, 0, width_, height_);
 }
 
+bool RenderHandler::GetScreenInfo(CefRefPtr<CefBrowser> browser,
+                                  CefScreenInfo &screen_info)
+{
+    screen_info.device_scale_factor = device_scale_factor_;
+    screen_info.rect = CefRect(0, 0, width_, height_);
+    screen_info.available_rect = screen_info.rect;
+    return true;
+}
+
 void RenderHandler::OnPaint(CefRefPtr<CefBrowser> browser,
                             PaintElementType type,
                             const RectList &dirtyRects,

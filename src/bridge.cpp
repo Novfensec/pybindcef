@@ -5,6 +5,7 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/functional.h>
 #include <pybind11/stl.h>
+#include <cmath>
 #include <memory>
 #include <string>
 
@@ -91,6 +92,29 @@ struct BrowserInstance
     {
         if (browser && browser->GetHost())
             browser->GetHost()->SetFocus(focused);
+    }
+
+    void set_device_scale_factor(float factor)
+    {
+        if (!client || factor <= 0.0f)
+            return;
+        auto rh = client->GetCustomRenderHandler();
+        if (std::fabs(rh->device_scale_factor_ - factor) < 0.001f)
+            return;
+        rh->device_scale_factor_ = factor;
+        if (browser && browser->GetHost())
+        {
+            browser->GetHost()->NotifyScreenInfoChanged();
+            browser->GetHost()->WasResized();
+            browser->GetHost()->Invalidate(PET_VIEW);
+        }
+    }
+
+    float get_device_scale_factor() const
+    {
+        if (!client)
+            return 1.0f;
+        return client->GetCustomRenderHandler()->device_scale_factor_;
     }
 
     void resize(int w, int h)
@@ -269,6 +293,8 @@ PYBIND11_MODULE(_pybindcef, m)
         .def("get_url", &BrowserInstance::get_url)
 
         .def("set_focus", &BrowserInstance::set_focus, py::arg("focused"))
+        .def("set_device_scale_factor", &BrowserInstance::set_device_scale_factor, py::arg("factor"))
+        .def("get_device_scale_factor", &BrowserInstance::get_device_scale_factor)
         .def("resize", &BrowserInstance::resize, py::arg("w"), py::arg("h"))
         .def("send_mouse_event", &BrowserInstance::send_mouse_event,
              py::arg("x"), py::arg("y"), py::arg("event_type"),
@@ -421,7 +447,7 @@ PYBIND11_MODULE(_pybindcef, m)
         { return platform_initialize_cef(sub_path, res_path, cache_path, disable_gpu); },
         py::arg("worker_exe"), py::arg("resources_dir"), py::arg("cache_path") = "", py::arg("disable_gpu") = false);
 
-    m.def("create_browser", [](std::string url, py::object on_cpu_paint, py::object on_gpu_paint, bool shared_texture_enabled, int fps, py::object on_before_popup, py::object on_load_start, py::object on_load_end, py::object on_load_error, py::object on_address_change, py::object on_title_change, py::object on_loading_state_change, py::object on_favicon_url_change, py::object on_console_message, py::object on_before_download, py::object on_download_updated, py::object on_context_menu, py::object on_js_alert, py::object on_js_confirm, py::object on_js_prompt, py::object on_find_result, py::object on_fullscreen_mode_change) -> std::shared_ptr<BrowserInstance>
+    m.def("create_browser", [](std::string url, py::object on_cpu_paint, py::object on_gpu_paint, bool shared_texture_enabled, int fps, float device_scale_factor, py::object on_before_popup, py::object on_load_start, py::object on_load_end, py::object on_load_error, py::object on_address_change, py::object on_title_change, py::object on_loading_state_change, py::object on_favicon_url_change, py::object on_console_message, py::object on_before_download, py::object on_download_updated, py::object on_context_menu, py::object on_js_alert, py::object on_js_confirm, py::object on_js_prompt, py::object on_find_result, py::object on_fullscreen_mode_change) -> std::shared_ptr<BrowserInstance>
           {
 
         auto inst = std::make_shared<BrowserInstance>();
@@ -470,6 +496,8 @@ PYBIND11_MODULE(_pybindcef, m)
         inst lives on the heap (shared_ptr) and is kept alive by Python.
         */
         inst->client = new MainClient(&inst->callbacks, &inst->gpu_bridge);
+        if (device_scale_factor > 0.0f)
+            inst->client->GetCustomRenderHandler()->device_scale_factor_ = device_scale_factor;
 
         // Store a raw pointer to inst so LifeSpanHandler can assign inst->browser.
         // We temporarily keep a raw alias — safe because inst is alive.
@@ -491,7 +519,7 @@ PYBIND11_MODULE(_pybindcef, m)
         CefBrowserHost::CreateBrowser(
             window_info, inst->client, url, settings, nullptr, nullptr);
 
-        return inst; }, py::arg("url"), py::arg("on_cpu_paint") = py::none(), py::arg("on_gpu_paint") = py::none(), py::arg("shared_texture_enabled") = false, py::arg("fps") = 60, py::arg("on_before_popup") = py::none(), py::arg("on_load_start") = py::none(), py::arg("on_load_end") = py::none(), py::arg("on_load_error") = py::none(), py::arg("on_address_change") = py::none(), py::arg("on_title_change") = py::none(), py::arg("on_loading_state_change") = py::none(), py::arg("on_favicon_url_change") = py::none(), py::arg("on_console_message") = py::none(), py::arg("on_before_download") = py::none(), py::arg("on_download_updated") = py::none(), py::arg("on_context_menu") = py::none(), py::arg("on_js_alert") = py::none(), py::arg("on_js_confirm") = py::none(), py::arg("on_js_prompt") = py::none(), py::arg("on_find_result") = py::none(), py::arg("on_fullscreen_mode_change") = py::none());
+        return inst; }, py::arg("url"), py::arg("on_cpu_paint") = py::none(), py::arg("on_gpu_paint") = py::none(), py::arg("shared_texture_enabled") = false, py::arg("fps") = 60, py::arg("device_scale_factor") = 1.0f, py::arg("on_before_popup") = py::none(), py::arg("on_load_start") = py::none(), py::arg("on_load_end") = py::none(), py::arg("on_load_error") = py::none(), py::arg("on_address_change") = py::none(), py::arg("on_title_change") = py::none(), py::arg("on_loading_state_change") = py::none(), py::arg("on_favicon_url_change") = py::none(), py::arg("on_console_message") = py::none(), py::arg("on_before_download") = py::none(), py::arg("on_download_updated") = py::none(), py::arg("on_context_menu") = py::none(), py::arg("on_js_alert") = py::none(), py::arg("on_js_confirm") = py::none(), py::arg("on_js_prompt") = py::none(), py::arg("on_find_result") = py::none(), py::arg("on_fullscreen_mode_change") = py::none());
 
     m.def("do_work", []()
           { CefDoMessageLoopWork(); });

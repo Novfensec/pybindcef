@@ -16,10 +16,12 @@ class RenderHandler : public CefRenderHandler {
 public:
     int width_  = 800;
     int height_ = 600;
+    float device_scale_factor_ = 1.0f;
 
     RenderHandler(BrowserCallbacks* cb, GpuTextureBridge* gpu_bridge);
 
     void GetViewRect(CefRefPtr<CefBrowser> browser, CefRect& rect) override;
+    bool GetScreenInfo(CefRefPtr<CefBrowser> browser, CefScreenInfo& screen_info) override;
 
     void OnPaint(CefRefPtr<CefBrowser> browser,
                  PaintElementType type,
